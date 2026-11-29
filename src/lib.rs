@@ -5,20 +5,20 @@ mod quest_badge_model;mod quest_materials;mod quest_badges;mod diagnostics;mod i
 mod binding_model;mod bindings;
 mod hook_guard;mod button_prompts;mod menu_buttons;mod input_chain;mod native_modal;
 mod hud_layout;mod skill_view;mod katsmithy_search;mod katsmithy_model;mod katsmithy;mod sksim_model;mod sksim;mod kbm;
-mod model;#[allow(dead_code)] mod generated; // full extracted tables; only some are read
-mod locales;mod native;mod controller;mod storage;mod ui;mod smithy;mod equipment;mod navigation;mod sound;mod icons;mod interaction;mod session;mod profiles;mod text_blob;mod text_data;mod presentation;mod game_menu;mod purplelib;mod sound_cues;mod notifications;mod badge_model;mod native_badges;mod completed;
+mod model;#[allow(dead_code)] mod generated;mod weapon_tree_generated; // full extracted tables; only some are read
+mod locales;mod native;mod controller;mod storage;mod ui;mod smithy;mod equipment;mod navigation;mod sound;mod icons;mod interaction;mod session;mod profiles;mod text_blob;mod text_data;mod presentation;mod game_menu;mod purplelib;mod sound_cues;mod notifications;mod badge_model;mod native_badges;mod completed;mod save_watch;mod smithy_menu;
 use core::{cell::UnsafeCell,sync::atomic::{AtomicBool,Ordering},ffi::c_void};
 use model::{List,Recipe};
 use forge::log::prelude::{info,error};
 #[derive(Clone,Copy)]
 struct Target{owner:u32,recipe:Recipe,cost:u32}
 struct State{
- quest_scroll:quest_badge_model::Scroll,quest_materials:quest_materials::Cache,pending_preferences:Option<List>,sort:Option<sorting::Dialog>,settings_loaded:bool,settings_notice:u8,profile:Option<usize>,game_ready:bool,base:u32,installed:bool,input_ready:bool,list:List,loaded:bool,mode:u8,selected:usize,tab:usize,aggregate:interaction::AggregateFocus,preview_clock:f32,
+ quest_scroll:quest_badge_model::Scroll,quest_materials:quest_materials::Cache,pending_preferences:Option<List>,sort:Option<sorting::Dialog>,settings_loaded:bool,settings_notice:u8,profile:Option<usize>,unsaved:alloc::vec::Vec<(usize,model::Entry,u32,u8)>,game_ready:bool,base:u32,installed:bool,input_ready:bool,list:List,loaded:bool,mode:u8,selected:usize,tab:usize,aggregate:interaction::AggregateFocus,preview_clock:f32,
  target:Option<Target>,frozen:Option<Recipe>,stock:[u32;4096],stock_ready:bool,material_cache:material_cache::Cache,
  notices:notifications::Queue,notice_demo:Option<notifications::Demo>,notice_test_case:usize,cooldown:u32,timer:f32,events:u32,status:u8,preview:bool,preview_panel:usize,detail_page:usize,frozen_cost:u32,focus:interaction::Focus,
 }
 impl State{
- fn new()->Self{Self{quest_scroll:quest_badge_model::Scroll::default(),quest_materials:quest_materials::Cache::default(),pending_preferences:None,sort:None,settings_loaded:false,settings_notice:0,profile:None,game_ready:false,base:0,installed:false,input_ready:false,list:List::default(),loaded:false,mode:0,selected:0,tab:0,aggregate:interaction::AggregateFocus::default(),preview_clock:0.,target:None,frozen:None,stock:[0;4096],stock_ready:false,material_cache:material_cache::Cache::default(),notices:notifications::Queue::default(),notice_demo:None,notice_test_case:2,cooldown:180,timer:0.,events:0,status:0,preview:false,preview_panel:0,detail_page:0,frozen_cost:0,focus:interaction::Focus::default()}}
+ fn new()->Self{Self{quest_scroll:quest_badge_model::Scroll::default(),quest_materials:quest_materials::Cache::default(),pending_preferences:None,sort:None,settings_loaded:false,settings_notice:0,profile:None,unsaved:alloc::vec::Vec::new(),game_ready:false,base:0,installed:false,input_ready:false,list:List::default(),loaded:false,mode:0,selected:0,tab:0,aggregate:interaction::AggregateFocus::default(),preview_clock:0.,target:None,frozen:None,stock:[0;4096],stock_ready:false,material_cache:material_cache::Cache::default(),notices:notifications::Queue::default(),notice_demo:None,notice_test_case:2,cooldown:180,timer:0.,events:0,status:0,preview:false,preview_panel:0,detail_page:0,frozen_cost:0,focus:interaction::Focus::default()}}
  fn capture(&mut self,owner:u32,recipe:Recipe,cost:u32){if self.mode==0&&recipe.valid(){self.target=Some(Target{owner,recipe,cost});}}
  fn active(&self)->Option<Recipe>{
   if katsmithy::tree_dialog(self.base){return None}
@@ -50,11 +50,13 @@ fn main(){
  info!("[wishlist-debug] stage native_badges");
  if !{let ok=native_badges::install(base);diagnostics::init_status(2,ok);ok}{error!("[wishlist] native icon signatures rejected; badges disabled");}
  info!("[wishlist-debug] stage completed");
+ if !save_watch::install(base){error!("[wishlist] game save signatures rejected; completed wishes are removed at once");}
  if !{let ok=completed::install(base);diagnostics::init_status(4,ok);ok}{error!("[wishlist] production completion signatures rejected; auto removal disabled");}
  #[cfg(feature="debug-ui")]
  sound::install(base);
  info!("[wishlist-debug] stage game_menu");
  if !{let ok=game_menu::install(base);diagnostics::init_status(8,ok);ok}{error!("[wishlist] native + menu check failed; controller list shortcut disabled");}
+ if !smithy_menu::install(base){error!("[wishlist] smithy list signatures rejected; wishlist categories show unfiltered lists");}
  info!("[wishlist-debug] stage session");
  if !{let ok=session::install(base);diagnostics::init_status(16,ok);ok}{error!("[wishlist] character session signatures rejected");return}
  info!("[wishlist-debug] stage controller");
@@ -73,10 +75,14 @@ pub extern "C" fn forge_onUpdate(dt:f32){
  katsmithy::begin_frame();
  katsmithy::install_once();
  sksim::discover_once();
+ if smithy_menu::update(base){STATE.with(|s|s.events|=controller::MENU_OPEN);}
+ smithy_menu::update_list(base);
  game_menu::update_help();
  game_menu::hide_menu(STATE.with(|s|s.mode!=0));
  game_menu::hide_keys(STATE.with(|s|s.mode!=0));
  controller::publish_ownership();
+ // Forge passes dt in 60 Hz frames (2.0 a frame at the game's 30 fps), not seconds.
+ controller::step_directions(STATE.with(|s|s.mode!=0),dt/60.);
  // Some HID imports remain unresolved until a pad style is actually used.
  // Keep input disabled until both the menu hook and at least one import work.
  let now_ready=controller::retry(base);
@@ -95,9 +101,9 @@ pub extern "C" fn forge_onUpdate(dt:f32){
  if !STATE.with(|s|s.settings_loaded){let mut bytes=[0;storage::MAX_BYTES];match storage::WISHLIST.read(&mut bytes){Ok(text)=>match List::decode(text){Ok(list)=>STATE.with(|s|{s.list.copy_preferences(&list);s.settings_loaded=true;}),Err(())=>diagnostics::event(3,"settings INI parse failed",[0,0,0,0])},Err(e)=>diagnostics::event(3,"settings INI read failed (error enum)",[1,e as u32,0,0])}}
  let logging=STATE.with(|s|s.list.diagnostics);diagnostics::set_enabled(logging);diagnostics::tick(dt);
  let (slot,playing)=session::update();
- if logging{let data=STATE.with(|s|[u32::from(s.installed)|(u32::from(s.input_ready)<<1)|(u32::from(s.loaded)<<2)|(u32::from(playing)<<3),slot.map_or(0,|i|i as u32+1),s.cooldown,s.list.slots.iter().flatten().count() as u32]);diagnostics::event(0,"state: flags (hooks/input/save/playing), character slot, cooldown frames, entries",data);let prefs=STATE.with(|s|[s.list.language as u32,s.list.layout as u32,s.list.ui_scale as u32,crate::language::current().map_or(0,|l|l as u32+1)]);diagnostics::event(12,"preferences: language / layout / UI scale / active language+1 (0 unavailable)",prefs);}
+ if logging{let data=STATE.with(|s|[u32::from(s.installed)|(u32::from(s.input_ready)<<1)|(u32::from(s.loaded)<<2)|(u32::from(playing)<<3),slot.map_or(0,|i|i as u32+1),s.cooldown,s.list.slots.iter().flatten().count() as u32]);diagnostics::event(0,"state: flags (hooks/input/save/playing), character slot, cooldown frames, entries",data);let prefs=STATE.with(|s|[s.list.language as u32,s.list.layout as u32,s.list.ui_scale as u32,crate::language::current().map_or(0,|l|l as u32+1)]);diagnostics::event(diagnostics::PREFERENCES,"preferences: language / layout / UI scale / active language+1 (0 unavailable)",prefs);}
  STATE.with(|s|{if playing&&!s.game_ready{if crate::diagnostics::enabled(){info!("[wishlist] character session ready (slot {})",slot.unwrap_or(0)+1);}}
- s.game_ready=playing;if s.profile!=slot{completed::clear();native_badges::clear();s.profile=slot;s.loaded=false;s.sort=None;s.mode=0;s.target=None;s.stock_ready=false;s.material_cache=material_cache::Cache::default();s.notices.clear();s.notice_demo=None;s.events=0;s.cooldown=180;}if !playing{s.sort=None;s.mode=0;s.preview=false;s.events=0;s.notices.clear();s.notice_demo=None;}});
+ s.game_ready=playing;if s.profile!=slot{completed::clear();s.unsaved.clear();save_watch::forget();native_badges::clear();s.profile=slot;s.loaded=false;s.sort=None;s.mode=0;s.target=None;s.stock_ready=false;s.material_cache=material_cache::Cache::default();s.notices.clear();s.notice_demo=None;s.events=0;s.cooldown=180;}if !playing{s.sort=None;s.mode=0;s.preview=false;s.events=0;s.notices.clear();s.notice_demo=None;}});
  let Some(slot)=slot else{return};
  if !STATE.with(|s|s.loaded){match storage::load_character(slot){
   Ok(mut list)=>STATE.with(|s|{if s.settings_loaded{list.copy_preferences(&s.list);}s.list=list;s.loaded=true}),
@@ -105,6 +111,7 @@ pub extern "C" fn forge_onUpdate(dt:f32){
  }}
  if !playing{return}
  completed::update(slot);
+ if save_watch::take(){completed::confirm(slot);}
  let poll=STATE.with(|s|{
   // Notification time advances only while its panel is actually rendered.
   if s.cooldown>0{s.cooldown-=1;return None}

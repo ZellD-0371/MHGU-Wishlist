@@ -234,6 +234,7 @@ mod material_text_source{include!("../src/item_text_generated.rs");}
  assert!(presentation::NOTICE_HOLD>=3.);
 }
 #[path="../src/game_menu.rs"]mod game_menu;
+#[path="../src/smithy_menu.rs"]mod smithy_menu;
 #[test]fn native_main_menu_detection_rejects_submenus_in_both_locations(){
  for vtable in [game_menu::QUEST_VTABLE,game_menu::LOBBY_VTABLE]{
   assert!(game_menu::is_main_menu(vtable,2,0,true));assert!(game_menu::is_main_menu(vtable,3,0,true));
@@ -536,7 +537,21 @@ mod atlas_art{include!("../src/icons_generated.rs");include!("../src/prompt_icon
  assert!(due(false,0,0,0));assert!(!due(true,7,7,29999));assert!(due(true,7,7,30000));
  assert!(!due(true,7,8,999));assert!(due(true,7,8,1000));
  let before=emitted();event(1,"first",[0;4]);event(1,"repeat",[0;4]);assert_eq!(emitted(),before+1);tick(f32::NAN);tick(1.);event(1,"repeat",[0;4]);assert_eq!(emitted(),before+1);for _ in 0..29{tick(1.);}event(1,"periodic",[0;4]);assert_eq!(emitted(),before+2);
- assert!(set_enabled(false));assert!(!enabled());assert!(set_enabled(true));event(1,"new session",[0;4]);set_enabled(false);
+ assert!(set_enabled(false));assert!(!enabled());assert!(set_enabled(true));event(1,"new session",[0;4]);
+ // Replay the alternating unchanged messages that flooded the Recomp log.
+ set_enabled(false);set_enabled(true);let before=emitted();
+ for _ in 0..1000{
+  tick(0.01);
+  event(PAD_INPUT,"pad input",[0;4]);
+  event(INVENTORY,"inventory ready",[0,582,12995,0]);
+  event(PREFERENCES,"preferences",[4,0,100,5]);
+  event(PROMPT_BINDINGS,"bindings refreshed",[0;4]);
+ }
+ assert_eq!(emitted(),before+4);
+ event(INVENTORY,"inventory changed",[0,582,12996,0]);
+ assert_eq!(emitted(),before+5);
+ event(PAD_INPUT,"pad unchanged",[0;4]);assert_eq!(emitted(),before+5);
+ set_enabled(false);
 }
 #[test]
 fn stock_decoder_reports_unrelated_invalid_slot_and_recovers() {
@@ -646,8 +661,13 @@ fn stock_decoder_reports_unrelated_invalid_slot_and_recovers() {
  let mut list=model::List::default();list.insert(0,r).unwrap();list.slots[0].as_mut().unwrap().ready=Some(false);
  let mut old=[0u32;4096];let mut new=[0u32;4096];old[m.id as usize]=m.count.saturating_sub(2);new[m.id as usize]=m.count.saturating_sub(1);
  if m.count>=2{assert_eq!(list.progress(&old,&new),vec![(0,m.id,m.count-1,m.count)]);}
- // A full count is the gathered notice, not progress; no gain is no notice.
- new[m.id as usize]=m.count;assert!(list.progress(&old,&new).is_empty());
+ // Reaching the full count is still progress (other materials may be short; a ready
+ // recipe gets the gathered notice instead). More than needed shows the full count.
+ new[m.id as usize]=m.count;assert_eq!(list.progress(&old,&new),vec![(0,m.id,m.count,m.count)]);
+ new[m.id as usize]=m.count+3;assert_eq!(list.progress(&old,&new),vec![(0,m.id,m.count,m.count)]);
+ // Already enough before: no notice.
+ let mut full=[0u32;4096];full[m.id as usize]=m.count;new[m.id as usize]=m.count+1;assert!(list.progress(&full,&new).is_empty());
+ new[m.id as usize]=m.count;
  assert!(list.progress(&old,&old).is_empty());
  list.slots[0].as_mut().unwrap().ready=None;new[m.id as usize]=m.count.saturating_sub(1);assert!(list.progress(&old,&new).is_empty());
 }
@@ -656,7 +676,7 @@ fn stock_decoder_reports_unrelated_invalid_slot_and_recovers() {
  let p=|have|notifications::Progress{material:1,have,need:5};
  q.push_progress(r,p(3));q.push_progress(r,p(4));assert_eq!(q.visible_count(),1);
  assert_eq!(q.visible().next().unwrap().1.progress,Some(p(4)));
- q.push_progress(r,p(5));assert_eq!(q.visible().next().unwrap().1.progress,Some(p(4)));
+ q.push_progress(r,p(5));assert_eq!(q.visible().next().unwrap().1.progress,Some(p(5)));
  q.push(r);assert_eq!(q.visible_count(),1);assert_eq!(q.visible().next().unwrap().1.progress,None);
  q.push_progress(r,p(4));assert_eq!(q.visible().next().unwrap().1.progress,None);
 }
@@ -751,3 +771,23 @@ KeyboardPrompts = off"));
 #[path="../src/quest_materials.rs"]mod quest_materials;
 
 #[path="../src/quest_badge_model.rs"]mod quest_badge_model;
+#[test]fn completed_wishes_return_when_the_game_was_not_saved(){
+ use model::{List,Recipe,Material};
+ let r=|id:u16|Recipe{kind:7,id,level:0,materials:[Material{id:318,count:1},Material::default(),Material::default(),Material::default()],group:0,points:0};
+ let mut before=List::default();
+ before.insert(0,r(1)).unwrap();before.insert(3,r(2)).unwrap();before.insert(5,r(3)).unwrap();
+ let mut shown=before.clone();assert!(shown.remove_completed(7,2,0));
+ let removed=before.removed_in(&shown);
+ assert_eq!(removed.len(),1);assert_eq!(removed[0].0,3);
+ // A manual change while unsaved: the file keeps the completed wish in its slot.
+ shown.insert(4,r(9)).unwrap();
+ let file=shown.with_restored(&removed);
+ assert!(file.slots[3].is_some_and(|e|e.recipe==r(2)));
+ assert!(file.slots[4].is_some_and(|e|e.recipe==r(9)));
+ assert_eq!(file.slots.iter().flatten().count(),4);
+ // Its slot taken meanwhile: the first free slot; never twice.
+ let mut taken=shown.clone();taken.insert(3,r(8)).unwrap();
+ let file=taken.with_restored(&removed);
+ assert_eq!(file.slots.iter().flatten().filter(|e|e.recipe==r(2)).count(),1);
+ assert_eq!(file.with_restored(&removed).slots.iter().flatten().count(),file.slots.iter().flatten().count());
+}

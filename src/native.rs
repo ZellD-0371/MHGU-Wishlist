@@ -76,7 +76,7 @@ pub fn inventory(base: u32, stock: &mut [u32; 4096]) -> bool {
 
     if !valid(pointers[0]) || !valid(pointers[1]) {
         crate::diagnostics::event(
-            1,
+            crate::diagnostics::INVENTORY,
             "inventory unavailable: box/pouch pointers",
             [1, pointers[0], pointers[1], 0],
         );
@@ -96,13 +96,13 @@ pub fn inventory(base: u32, stock: &mut [u32; 4096]) -> bool {
 
     if let Some(e) = rejected {
         crate::diagnostics::event(
-            1,
+            crate::diagnostics::INVENTORY,
             "inventory skipped invalid slot: source (2 box / 3 pouch), slot, item ID, count",
             [e.source + 2, e.slot, e.id as u32, e.count as u32],
         );
     } else if crate::diagnostics::enabled() {
         crate::diagnostics::event(
-            1,
+            crate::diagnostics::INVENTORY,
             "inventory ready: distinct items / total units",
             [
                 0,

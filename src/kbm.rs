@@ -45,8 +45,12 @@ mod runtime{
   let mouse=if unsafe{forge_input_getMouse(&mut x,&mut y,&mut buttons)}{
    // Buttons held when the pointer became ours never count as a click.
    let new=buttons&!PREV.swap(buttons,Ordering::Relaxed);
-   let (px,py)=(f32::from_bits(LAST[0].swap(x.to_bits(),Ordering::Relaxed)),f32::from_bits(LAST[1].swap(y.to_bits(),Ordering::Relaxed)));
-   Some(Mouse{x,y,left:new&1!=0,right:new&4!=0,wheel,moved:(px-x).abs()+(py-y).abs()>3.})
+   // Moved: more than 3 pixels from where movement was last reported, summed over
+   // frames, so a slow drift (under 3 pixels a frame at a high frame rate) counts too.
+   let (px,py)=(f32::from_bits(LAST[0].load(Ordering::Relaxed)),f32::from_bits(LAST[1].load(Ordering::Relaxed)));
+   let moved=(px-x).abs()+(py-y).abs()>3.;
+   if moved{LAST[0].store(x.to_bits(),Ordering::Relaxed);LAST[1].store(y.to_bits(),Ordering::Relaxed);}
+   Some(Mouse{x,y,left:new&1!=0,right:new&4!=0,wheel,moved})
   }else{PREV.store(u32::MAX,Ordering::Relaxed);None};
   let used=pressed||mouse.is_some_and(|m|m.left||m.right||m.moved);
   if used{AGE.store(0,Ordering::Relaxed);ACTIVE.store(true,Ordering::Relaxed);}

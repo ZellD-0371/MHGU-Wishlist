@@ -12866,7 +12866,7 @@ pub static SKILLS:&[(u16,[&str;9])]=&[
 (34,["Status","特殊攻击","特殊攻擊","特殊攻撃","특수 공격","Status","Statut","Att. status","Estado"]),
 (35,["Sharpener","磨刀匠","研磨師","研ぎ師","연마사","Schärfer","Aiguiseur","Rasoio","Afilador"]),
 (36,["Handicraft","匠","匠","匠","장인","Handwerk","Artisanat","Artigiano","Artesano"]),
-(37,["Sharpness","锋利度","銳利度","斬れ味","베는맛","Schärfe","Tranchant","Acutezza","Afilado"]),
+(37,["Sharpness","锋利度","銳利度","斬れ味","예리도","Schärfe","Tranchant","Acutezza","Afilado"]),
 (38,["Fencing","剑术","劍術","剣術","검술","Fechten","Escrime","Scherma","Esgrima"]),
 (39,["Grinder","打磨术","研磨術","研磨術","연마술","Schleifer","Métallurgie","Metallurgia","Amolador"]),
 (40,["Blunt","钝器","鈍器","鈍器","둔기","Stumpf","Matraque","Levigazione","Impacto"]),

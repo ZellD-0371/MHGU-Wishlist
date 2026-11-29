@@ -1,5 +1,7 @@
-"""Generate native quest -> possible item IDs (rewards, monsters, gathering).
+"""Generate native quest -> possible item IDs (rewards and monsters, then gathering).
 Only native GU quest/item IDs enter the runtime table. No translated-name matching.
+Version 2: each quest lists its reward/monster items, then the items only its stage's
+gathering points give (both sorted), so the mod can leave field materials out.
 """
 from pathlib import Path
 import csv,json,re,struct,sys,hashlib
@@ -77,15 +79,15 @@ def build(check=False):
    for k in ranks:available.update(drops.get((monster,k),()))
   stage=q[0x14];stage=stage-100 if 101<=stage<=104 else stage
   loc=stage_locs.get(stage)
-  if loc is not None:available.update(gather.get((loc,rank),()))
-  ids=sorted(i for i in available if 0<i<2992)
-  assert records.setdefault(quest,ids)==ids
+  hunt=sorted(i for i in available if 0<i<2992)
+  field=sorted(i for i in (gather.get((loc,rank),()) if loc is not None else ()) if 0<i<2992 and i not in available)
+  assert records.setdefault(quest,(hunt,field))==(hunt,field)
  assert not missing_items, ('Unmapped acquisition item IDs',missing_items)
  assert unmapped<= {'DUMMY','dummy'}, ('Unmapped other monsters',unmapped)
  records=sorted(records.items())
  pool=bytearray();index=bytearray()
- for quest,ids in records:index+=struct.pack('<III',quest,len(pool)//2,len(ids));pool+=struct.pack('<'+'H'*len(ids),*ids)
- data=b'WLQM'+struct.pack('<II',1,len(records))+index+pool
+ for quest,(hunt,field) in records:index+=struct.pack('<IIII',quest,len(pool)//2,len(hunt),len(field));pool+=struct.pack('<'+'H'*(len(hunt)+len(field)),*hunt,*field)
+ data=b'WLQM'+struct.pack('<II',2,len(records))+index+pool
  out=ROOT/'assets/quest-materials.bin'
  if not out.exists() or out.read_bytes()!=data:
   if check:raise SystemExit('Quest material resources stale: run tools/prepare_quest_materials.py')

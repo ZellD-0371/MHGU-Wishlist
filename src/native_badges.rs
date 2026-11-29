@@ -38,13 +38,19 @@ fn list_parent(owner:u32,base:u32)->Option<(u32,bool)>{
  let setup=unsafe{rd(owner+0x50)};
  for (offset,vt,palico) in [(0x2d50,HUNTER_VTABLE,false),(0x11cc,PALICO_VTABLE,true)]{
   let Some(parent)=setup.checked_sub(offset) else{continue};
-  if valid(parent)&&unsafe{rd(parent)}==base+vt{return Some((parent,palico))}
+  if !valid(parent)||unsafe{rd(parent)}!=base+vt{continue}
+  // The hunter smithy's production/upgrade list is its pane 2. The category-material
+  // list after choosing an upgrade (pane 16) is the same class and points at the same
+  // rows, but is not that list: no pins there.
+  if !palico{let panes=unsafe{rd(parent+0x34)};if !valid(panes)||unsafe{rd(panes+2*4)}!=owner{return None}}
+  return Some((parent,palico))
  }None
 }
 // Both hunter and Palico eight-row production/upgrade lists share this class.
 #[forge::hook(offset=0x58b908)]
 fn list_update(owner:u32)->u32{
  let result=original!(owner);
+ crate::smithy_menu::retitle(owner);
  if valid(owner){let mut found=false;for p in &LISTS{if p.load(Ordering::Relaxed)==owner{found=true;break}}
   if !found{for p in &LISTS{let old=p.load(Ordering::Relaxed);if old==0||!valid(old)||unsafe{rd(old)}!=unsafe{rd(owner)}||unsafe{byte(old+0x18)}!=1{p.store(owner,Ordering::Release);break}}}
  }result
@@ -117,7 +123,7 @@ pub fn markers(list:&List,base:u32)->Vec<Marker>{markers_with(list,base,true)}
 /// (KatSmithy's armor list), whose own pins replace the game-list anchors.
 pub fn markers_with(list:&List,base:u32,hunter_list:bool)->Vec<Marker>{
  let mut out=Vec::new();
- for cached in &LISTS{let owner=cached.load(Ordering::Acquire);let Some((parent,palico))=list_parent(owner,base) else{continue};if !palico{HUNTER.store(parent,Ordering::Release);}if !visible(owner,base)||!palico&&!hunter_list{continue}
+ for cached in &LISTS{let owner=cached.load(Ordering::Acquire);let Some((parent,palico))=list_parent(owner,base) else{continue};if !palico{HUNTER.store(parent,Ordering::Release);}if !visible(owner,base)||!palico&&(!hunter_list||crate::smithy_menu::own_list()){continue}
   let layout=unsafe{rd(owner+0x24)};let setup=unsafe{rd(owner+0x50)};
   for row in 0..8{if unsafe{byte(setup+0x16+row*24)}==0{continue}
    let registered=if palico{let kind=unsafe{half(parent+0x10d2+row*24)} as u8;let id=unsafe{half(parent+0x10d4+row*24)};list.slots.iter().flatten().any(|e|e.recipe.kind==kind&&e.recipe.id==id&&e.recipe.level==0)}else{hunter_registered(list,parent,row)};

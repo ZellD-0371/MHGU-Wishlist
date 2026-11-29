@@ -290,7 +290,9 @@ impl Canvas{
 }
 fn save(next:List)->bool{
  let profile=STATE.with(|s|s.profile);
- let result=if let Some(slot)=profile{storage::character(slot).save(&next.encode_character())}else{return false};
+ // Completed wishes stay in the file until the game saves (completed.rs).
+ let file=STATE.with(|s|next.with_restored(&s.unsaved));
+ let result=if let Some(slot)=profile{storage::character(slot).save(&file.encode_character())}else{return false};
  match result{Ok(())=>{STATE.with(|s|{s.list=next;s.notices.retain_registered(&s.list);});true},Err(_)=>{STATE.with(|s|s.status=3);false}}
 }
 pub(crate) fn apply_preferences(next:&List){crate::language_ui::request(next);}
@@ -382,6 +384,8 @@ fn events(events:u32){
 fn keyboard()->u32{let mut e=0;for (key,event) in [(Key::Enter,c::ACCEPT),(Key::Escape,c::BACK),(Key::Up,c::UP),(Key::Down,c::DOWN),(Key::Left,c::PREV),(Key::Right,c::NEXT),(Key::PageUp,c::PREV),(Key::PageDown,c::NEXT),(Key::Delete,c::DELETE),(Key::Tab,c::TAB),(Key::Q,c::DETAIL),(Key::E,c::DETAIL)]{if Input::is_key_pressed(key){e|=event}}e}
 #[cfg(not(feature="keyboard-input"))]
 fn keyboard()->u32{0}
+/// The required-zenny bar ends just above the material details' rule (y 451).
+const ZENNY_Y:f32=415.;
 fn materials(cv:&Canvas,s:&State,r:Recipe,x:f32,y:f32,w:f32){
  let lang=s.list.language;let totals=r.totals();cv.section(x,y,w,l::MATERIALS[lang]);let mut py=y+40.;let step=if r.group>0&&totals.len()>3{35.}else{46.};
  for (i,m) in totals.iter().enumerate(){let owned=s.stock[m.id as usize];let good=s.stock_ready&&owned>=m.count;
@@ -397,16 +401,18 @@ fn materials(cv:&Canvas,s:&State,r:Recipe,x:f32,y:f32,w:f32){
  }
  if r.group>0{cv.section(x,351.,w,l::GROUP[lang]);
   // Category labels and points use the same row-centering path as ordinary materials.
-  let row_y=380.;let height=39.;
+  // Category row ends above the required-zenny bar.
+  let row_y=374.;let height=39.;
   if let Some(category)=crate::equipment::CATEGORIES.get(r.group as usize){cv.icon(category.0 as usize,x+4.,row_y+(height-27.)*0.5,27.,crate::icons::PALETTE[category.1 as usize]);cv.box_text(x+38.,row_y,w-145.,height,BODY,WHITE,category.2[lang],false);}
   let points=format!("{} pt",r.points);let points_width=cv.measure(BODY,&points).min(100.);cv.box_text(x+w-points_width,row_y,points_width,height,BODY,WHITE,&points,false);
  }
 
  if s.focus.material{if let Some(m)=totals.get(s.focus.index){
-  cv.rect(x,451.,w,140.,INSET);cv.line(x,451.,x+w,451.,RULE);let (tile,tint)=crate::icons::material(m.id);cv.icon(tile,x+10.,493.,44.,tint);
-  cv.fit(x+10.,471.,w-20.,26.,GOLD,&item(m.id,lang));
-  if let Some(data)=crate::icons::ITEMS.get(m.id as usize){cv.wrap(x+8.,541.,65.,20.,crate::presentation::rarity(data.2 as i16),&format!("{} {}",l::RARITY[lang],data.2));}
-  cv.paragraph(x+76.,492.,w-88.,94.,BODY,WHITE,&crate::name_data::material_description(m.id,lang));
+  // Same as the total-materials tab's details: a rule, no background box.
+  let dy=451.;cv.line(x,dy,x+w,dy,RULE);cv.fit(x,dy+6.,w-120.,23.,GOLD,&item(m.id,lang));
+  if let Some(data)=crate::icons::ITEMS.get(m.id as usize){cv.fit(x+w-110.,dy+9.,110.,18.,crate::presentation::rarity(data.2 as i16),&format!("{} {}",l::RARITY[lang],data.2));}
+  let (tile,tint)=crate::icons::material(m.id);cv.icon(tile,x,dy+42.,32.,tint);
+  cv.paragraph(x+42.,dy+38.,w-42.,96.,23.,WHITE,&crate::name_data::material_description(m.id,lang));
 
 
  }}
@@ -523,8 +529,9 @@ fn action_a(cv:&Canvas,lang:usize){let x=501.;let w=426.;cv.box_text(x,319.,w,35
 /// Registered-equipment pins on the game's lists, or on KatSmithy's armor list
 /// when it replaces the hunter's production list.
 fn draw_quest_equipment(native_cv:&Canvas,s:&mut State,rows:[crate::quest_badges::Row;8]){
- // The wishlist's own detail pages draw over the lower half instead.
- if crate::quest_badges::pages(s.base).is_some_and(|p|p.page>=p.native){s.quest_scroll.reset();return}
+ // The wishlist's own detail pages draw over the lower half instead; nothing at all
+ // with the quest-counter option off.
+ if !s.list.quest_icons||crate::quest_badges::pages(s.base).is_some_and(|p|p.page>=p.native){s.quest_scroll.reset();return}
  let Some(detail)=crate::quest_badges::detail(s.base,rows)else{s.quest_scroll.reset();return};
  // The same gear as the detail's wishlist page: short for the gear itself.
  let slots=quest_gears(s,detail.quest).iter().fold(0u64,|mask,g|mask|(1u64<<g.slot));
@@ -584,10 +591,10 @@ fn quest_gears(s:&mut State,quest:u32)->Vec<QuestGear>{
    if owned>=m.count{
     // Enough for this gear alone but not with the other wishes: one quiet line.
     let total=totals.iter().find(|t|t.id==m.id).map_or(0,|t|t.count);
-    if combined.is_none()&&total>owned&&crate::quest_materials::obtainable(quest,m.id){combined=Some((m.id,total-owned));}
+    if combined.is_none()&&total>owned&&crate::quest_materials::obtainable(quest,m.id,s.quest_materials.field()){combined=Some((m.id,total-owned));}
     continue
    }
-   if crate::quest_materials::obtainable(quest,m.id){rows.push((m.id,owned,m.count));}else{others+=1;}
+   if crate::quest_materials::obtainable(quest,m.id,s.quest_materials.field()){rows.push((m.id,owned,m.count));}else{others+=1;}
   }
   // Nothing this quest yields is short for it (only combined totals were): no card.
   if rows.is_empty()&&r.group==0{continue}
@@ -602,13 +609,15 @@ fn quest_gears(s:&mut State,quest:u32)->Vec<QuestGear>{
 const QUEST_GEARS_PER_PAGE:usize=4;
 /// Wishlist pages the quest detail gets: none without related gear, then one per four.
 pub(crate) fn quest_extra_pages(s:&mut State,quest:u32)->u32{
- if !s.loaded||!s.stock_ready{return 0}
+ // The quest-counter option off: no wishlist information there at all.
+ if !s.loaded||!s.stock_ready||!s.list.quest_icons{return 0}
  match quest_gears(s,quest).len(){0=>0,1..=4=>1,_=>2}
 }
 /// The quest detail's wishlist pages (after the game's own): below the title rule,
 /// cards of related gear in two columns and two rows. With more than eight, the last
 /// card says how many more there are.
 fn draw_quest_pages(native_cv:&Canvas,s:&mut State){
+ if !s.list.quest_icons{return}
  let Some(p)=crate::quest_badges::pages(s.base) else{return};if p.page<p.native{return}
  let io=imgui::get_io();let Some(view)=crate::hud_layout::left_bottom(io.DisplaySize.x,io.DisplaySize.y,crate::hud_layout::current(s.base))else{return};
  let cv=Canvas{scale:view.scale,ox:view.ox,oy:view.oy,draw:native_cv.draw};let lang=s.list.language;
@@ -855,13 +864,16 @@ fn guest_commit(plan:&crate::sksim_model::Plan)->crate::sksim_model::Outcome{
 }
 /// Every frame while the list is closed. Returns whether Skill-Simulator's
 /// window is open (our own prompts and pins then stay off the screen).
-fn guest_frame(sim:Option<crate::sksim_model::View>,key_register:bool,pad_ok:bool)->bool{
+/// Returns (engaged, list wanted): while Skill-Simulator is open, our register shortcut
+/// acts on its cursor and the list shortcut opens our window over it.
+fn guest_frame(sim:Option<crate::sksim_model::View>,key_register:bool,key_list:bool,pad_ok:bool)->(bool,bool){
  use crate::sksim_model::{self as m,Answer,Plan};
  let gs=guest();
- let Some(v)=sim else{gs.dialog=None;gs.gate=m::Gate::new();crate::sksim::request(0.,false);return false};
+ let Some(v)=sim else{gs.dialog=None;gs.gate=m::Gate::new();crate::sksim::request(0.,false);return (false,false)};
  let pressed=gs.keys.step(v.raw);
  let (list,lang)=STATE.with(|s|(s.list.clone(),s.list.language));
- let shortcut=gs.shortcut.step(crate::binding_model::active(v.raw&crate::binding_model::PAD_MASK,&list.pad_bindings))&2!=0&&pad_ok;
+ let edges=gs.shortcut.step(crate::binding_model::active(v.raw&crate::binding_model::PAD_MASK,&list.pad_bindings));
+ let shortcut=edges&2!=0&&pad_ok;let list_wanted=gs.dialog.is_none()&&(edges&1!=0&&pad_ok||key_list);
  let plan=m::plan(&v,&list,armor_recipe);
  if gs.dialog.is_none()&&(shortcut||key_register)&&plan!=Plan::None{let mut d=m::Dialog::new(plan.clone(),&list);d.left_out=m::left_out(&v,&list,armor_recipe);gs.dialog=Some(d);sound::cue(Cue::Inspect);}
  let cv=if gs.dialog.is_some(){guest_canvas(&v)}else{Canvas::new()};
@@ -879,22 +891,30 @@ fn guest_frame(sim:Option<crate::sksim_model::View>,key_register:bool,pad_ok:boo
  let mut width=0.;
  if let Some(cv)=cv.as_ref(){
   if let Some(d)=gs.dialog.as_ref(){guest_dialog(cv,d,&list,lang);}
-  else if plan!=Plan::None&&!v.overlay{
-   let label=match &plan{Plan::Remove(_)=>l::QUICK_REMOVE[lang],_ if v.kind==1=>l::SET_REGISTER[lang],_=>l::REGISTER[lang]};
+  else if !v.overlay{
+   // Our hints in Skill-Simulator's hint slot: register (when its cursor is on gear),
+   // then the list.
+   let mut items:Vec<(usize,&str)>=Vec::new();
+   if plan!=Plan::None{items.push((1,match &plan{Plan::Remove(_)=>l::QUICK_REMOVE[lang],_ if v.kind==1=>l::SET_REGISTER[lang],_=>l::REGISTER[lang]}));}
+   items.push((0,l::TITLE[lang]));
    let px=Canvas{scale:1.,ox:0.,oy:0.,draw:cv.draw};
    let s=if v.scale.is_finite()&&v.scale>0.{v.scale}else{1.};
-   let parts=if crate::bindings::keyboard_prompts()&&list.key_bindings[1]&255!=0{key_parts(list.key_bindings[1])}else{chord_parts(list.pad_bindings[1])};
    let (top,bottom)=(v.hint[1],v.hint[3]);let h=if bottom>top{bottom-top}else{40.*s};
-   let icon=32.*s;let gap=6.*s;let size=24.*s;
-   let text=px.measure(size,label);
-   let drawn=v.hint[2]>v.hint[0];
-   let used=px.parts(&parts,v.hint[0],top+(h-icon)*0.5,icon,drawn);
-   if drawn{px.box_text(v.hint[0]+used+gap,top,text+2.,h,size,WHITE,label,false);}
-   width=used+gap+text+2.;
+   let icon=32.*s;let gap=6.*s;let size=24.*s;let between=18.*s;
+   let drawn=v.hint[2]>v.hint[0];let mut x=v.hint[0];
+   for (n,(binding,label)) in items.iter().enumerate(){
+    if n>0{x+=between;}
+    let parts=if crate::bindings::keyboard_prompts()&&list.key_bindings[*binding]&255!=0{key_parts(list.key_bindings[*binding])}else{chord_parts(list.pad_bindings[*binding])};
+    let text=px.measure(size,label);
+    let used=px.parts(&parts,x,top+(h-icon)*0.5,icon,drawn);
+    if drawn{px.box_text(x+used+gap,top,text+2.,h,size,WHITE,label,false);}
+    x+=used+gap+text+2.;
+   }
+   width=x-v.hint[0];
   }
  }
  crate::sksim::request(width,modal);
- true
+ (true,list_wanted)
 }
 /// Mouse targets of our window, recorded while drawing and used next frame.
 #[derive(Clone,Copy,Debug,PartialEq)]
@@ -908,12 +928,14 @@ const HOVER_GOLD:u32=0xff6ce6f8;
 fn outlined(hit:Hit)->bool{matches!(hit,Hit::Tab(_)|Hit::Event(_)|Hit::Detail(_))}
 /// The list canvas transform the targets were recorded with.
 static mut HIT_VIEW:(f32,f32,f32)=(0.,0.,1.);
+/// The control under the pointer last frame (any kind).
+static mut LAST_HIT:Option<Hit>=None;
 fn clear_hits(){unsafe{(*core::ptr::addr_of_mut!(HITS)).clear();}}
 /// Pointer input on our open window (Recomp): hovering moves the cursor, a
 /// left click selects and confirms, a right click goes back and the wheel
 /// turns pages. Clicks become the same events as buttons.
 fn mouse_events()->u32{
- let Some(m)=crate::kbm::mouse() else{unsafe{*core::ptr::addr_of_mut!(HOVER)=None;}return 0};
+ let Some(m)=crate::kbm::mouse() else{unsafe{*core::ptr::addr_of_mut!(HOVER)=None;*core::ptr::addr_of_mut!(LAST_HIT)=None;}return 0};
  let (ox,oy,scale)=unsafe{*core::ptr::addr_of!(HIT_VIEW)};
  let (sx,sy)=screen_mouse(m.x,m.y);let (x,y)=((sx-ox)/scale,(sy-oy)/scale);
  let mut e=0;if m.right{e|=c::BACK;}if m.wheel>0{e|=c::PREV;}if m.wheel<0{e|=c::NEXT;}
@@ -921,8 +943,12 @@ fn mouse_events()->u32{
  // Entering a control sounds like a cursor move.
  let hover=hit.filter(|h|outlined(*h));
  if unsafe{core::ptr::addr_of_mut!(HOVER).replace(hover)}!=hover&&hover.is_some(){sound::cue(Cue::Cursor);}
+ // The control under the pointer changed (the pointer crossed into it, or the screen
+ // changed under a resting pointer): act as if it moved.
+ // Only while the mouse was used last, so a resting pointer does not undo pad moves.
+ let changed=unsafe{core::ptr::addr_of_mut!(LAST_HIT).replace(hit)}!=hit&&crate::kbm::active();
  let Some(hit)=hit else{return e};
- if !m.moved&&!m.left{return e}
+ if !m.moved&&!m.left&&!changed{return e}
  STATE.with(|s|{
   let mut cursor=false;
   match hit{
@@ -974,11 +1000,15 @@ pub fn render(){
  // While Skill-Simulator's window is open our register shortcut acts on its
  // cursor, and the list shortcut does nothing.
  let sim=crate::sksim::frame();crate::game_menu::set_other_open(sim.is_some());
- let engaged=guest_frame(if closed{sim}else{None},e&c::OPEN_REGISTER!=0,pad_allowed);
+ // Our window open over Skill-Simulator: it keeps holding its input until we close.
+ let (engaged,guest_list)=if closed{guest_frame(sim,e&c::OPEN_REGISTER!=0,e&c::OPEN_LIST!=0,pad_allowed)}
+  else if sim.is_some(){crate::sksim::request(0.,true);(false,false)}else{guest_frame(None,false,false,pad_allowed)};
  if engaged{e&=!(c::OPEN_REGISTER|c::OPEN_LIST);}else{if pad&c::PAD_REGISTER!=0{e|=c::OPEN_REGISTER}if pad&c::PAD_LIST!=0{e|=c::OPEN_LIST}
   }
  // Shortcuts are smithy-only; choosing the actual menu entry remains available.
  if closed&&!STATE.with(|s|s.at_smithy()){e&=!c::OPEN_LIST;}
+ // Skill-Simulator's window counts as a place for the list shortcut too.
+ if guest_list{e|=c::OPEN_LIST;}
  if !engaged&&pending&c::MENU_OPEN!=0{e|=c::OPEN_LIST;}
  events(e);
  let open=STATE.with(|s|s.mode!=0);crate::katsmithy::set_owned(open);crate::kbm::set_free(open);if !open{crate::game_menu::set_help(None);}if open&&crate::button_prompts::is_recomp(){mouse_shield();}
@@ -992,7 +1022,7 @@ pub fn render(){
   if !s.installed||!s.loaded||!s.game_ready{return}crate::icons::set_layout(s.list.layout);let lang=s.list.language;
   if s.mode==0{
    // KatSmithy's material dialog covers the smithy: no pins or bars over it.
-   if !engaged&&!crate::katsmithy::tree_dialog(s.base)&&let Some(view)=crate::hud_layout::right_top(imgui::get_io().DisplaySize.x,imgui::get_io().DisplaySize.y,crate::hud_layout::current(s.base)){let native_cv=Canvas{scale:view.scale,ox:view.ox,oy:view.oy,draw:cv.draw};draw_pins(&native_cv,s);if let Some(rows)=quest_rows{let hits=s.quest_materials.rows(&s.list,&s.stock,s.stock_ready,rows.map(|r|r.id),g::PROVISIONS);for (row,hit) in rows.iter().zip(hits){if hit{native_cv.quest_pin(row.x,row.y);}}draw_quest_equipment(&native_cv,s,rows);draw_quest_pages(&native_cv,s);}else{s.quest_scroll.reset();}
+   if !engaged&&!crate::katsmithy::tree_dialog(s.base)&&let Some(view)=crate::hud_layout::right_top(imgui::get_io().DisplaySize.x,imgui::get_io().DisplaySize.y,crate::hud_layout::current(s.base)){let native_cv=Canvas{scale:view.scale,ox:view.ox,oy:view.oy,draw:cv.draw};draw_pins(&native_cv,s);if let Some(rows)=quest_rows{s.quest_materials.set_field(s.list.quest_field);let hits=s.quest_materials.rows(&s.list,&s.stock,s.stock_ready,rows.map(|r|r.id),g::PROVISIONS);if s.list.quest_icons{for (row,hit) in rows.iter().zip(hits){if hit{native_cv.quest_pin(row.x,row.y);}}}draw_quest_equipment(&native_cv,s,rows);draw_quest_pages(&native_cv,s);}else{s.quest_scroll.reset();}
    // KatSmithy's weapon detail panel ends lower; lift both bars clear of its status box there.
    let lift=if crate::katsmithy::weapon_view(s.base).is_some(){36.}else{0.};
    // The game menu has our Hunter's Notes entry: its list bar is not needed there.
@@ -1030,7 +1060,7 @@ pub fn render(){
    }
    cv.pager(306.,pager_y,s.selected/8+1,6);
    cv.line(482.,172.,482.,588.,RULE);
-   if let Some(r)=selected{materials(&cv,s,r,501.,168.,426.);let amount=if s.preview&&s.preview_panel==1{crate::equipment::cost(r)}else{let saved=s.list.costs[s.selected];if saved>0{saved}else{crate::equipment::cost(r)}};cv.rect(501.,422.,426.,35.,INSET);cv.rect(501.,422.,3.,35.,GOLD);cv.box_text(514.,422.,265.,35.,23.,GOLD,l::COST[lang],false);let price=if amount>0{format!("{} z",amount)}else{"—".into()};let pw=cv.measure(26.,&price).min(140.);cv.box_text(915.-pw,422.,pw,35.,26.,GOLD,&price,false);}
+   if let Some(r)=selected{materials(&cv,s,r,501.,168.,426.);let amount=if s.preview&&s.preview_panel==1{crate::equipment::cost(r)}else{let saved=s.list.costs[s.selected];if saved>0{saved}else{crate::equipment::cost(r)}};let zy=ZENNY_Y;cv.rect(501.,zy,426.,35.,INSET);cv.rect(501.,zy,3.,35.,GOLD);cv.box_text(514.,zy,265.,35.,23.,GOLD,l::COST[lang],false);let price=if amount>0{format!("{} z",amount)}else{"—".into()};let pw=cv.measure(26.,&price).min(140.);cv.box_text(915.-pw,zy,pw,35.,26.,GOLD,&price,false);}
    else if registering{action_a(&cv,lang);}
   }
   if s.tab==1{aggregate(&cv,s);}else{details(&cv,s,selected);}
@@ -1083,9 +1113,17 @@ pub fn menu(){
  let current=CString::new(l::LANGUAGES[lang]).unwrap();if imgui::begin_combo(c"Language",&current,ImGuiComboFlags::None){for (i,label) in l::LANGUAGES.iter().enumerate(){let text=CString::new(*label).unwrap();if imgui::selectable(&text,i==lang,ImGuiSelectableFlags::None,ImVec2{x:0.,y:0.}){let mut list=STATE.with(|s|s.list.clone());list.language=i;apply_preferences(&list);}}imgui::end_combo();}
  let scale=STATE.with(|s|s.list.ui_scale);let current=CString::new(format!("{}%",scale)).unwrap();
  if imgui::begin_combo(c"UI scale",&current,ImGuiComboFlags::None){for value in [50,60,70,80,90,100]{let text=CString::new(format!("{}%",value)).unwrap();if imgui::selectable(&text,value==scale,ImGuiSelectableFlags::None,ImVec2{x:0.,y:0.}){let mut list=STATE.with(|s|s.list.clone());list.ui_scale=value;apply_preferences(&list);}}imgui::end_combo();}
+ let (mut icons,mut field)=STATE.with(|s|(s.list.quest_icons,s.list.quest_field));
+ let label=CString::new(l::QUEST_ICONS[lang]).unwrap();
+ if unsafe{forge::sys::imgui::igCheckbox(label.as_ptr(),&mut icons)}{let mut list=STATE.with(|s|s.list.clone());list.quest_icons=icons;apply_preferences(&list);}
+ // The field option only matters while the quest-counter information is on.
+ imgui::begin_disabled(!icons);let label=CString::new(l::QUEST_FIELD[lang]).unwrap();
+ if unsafe{forge::sys::imgui::igCheckbox(label.as_ptr(),&mut field)}{let mut list=STATE.with(|s|s.list.clone());list.quest_field=field;apply_preferences(&list);}
+ imgui::end_disabled();
+ crate::bindings::ui();
+ // Logging is for troubleshooting: the last option, just above the buttons.
  let mut logging=STATE.with(|s|s.list.diagnostics);let label=CString::new(l::ENABLE_LOGGING[lang]).unwrap();
  if unsafe{forge::sys::imgui::igCheckbox(label.as_ptr(),&mut logging)}{let mut list=STATE.with(|s|s.list.clone());list.diagnostics=logging;apply_preferences(&list);crate::diagnostics::set_enabled(logging);}
- crate::bindings::ui();
  let defaults=CString::new(l::SETTINGS_DEFAULTS[lang]).unwrap();
  if imgui::button(&defaults,ImVec2{x:0.,y:0.}){let mut list=STATE.with(|s|s.list.clone());list.reset_preferences();apply_preferences(&list);}
 

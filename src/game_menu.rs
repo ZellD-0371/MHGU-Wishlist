@@ -190,9 +190,28 @@ mod native{
   if HELP_CALLING.load(Ordering::Acquire){return original!(flags,kind,file,id,a,b,x0,x1,x2,x3,x4,x5,x6,x7)}
   for (slot,v) in HELP_LAST.iter().zip([flags,kind,file,id,a,b,x0,x1,x2,x3,x4,x5,x6,x7]){slot.store(v,Ordering::Relaxed);}
   HELP_SEEN.store(true,Ordering::Release);
+  // The smithy's first menu asks for help text right after its cursor moves:
+  // switch to or from our button's text in this same call, so the bar never
+  // shows the other text for a frame. The window's own text still wins.
+  if HELP_INSTALLED.load(Ordering::Acquire)&&unsafe{(*core::ptr::addr_of!(HELP_WANT)).is_none()}{
+   let smithy=crate::smithy_menu::help();
+   let shown=unsafe{&mut *core::ptr::addr_of_mut!(HELP_SHOWN)};
+   match smithy{
+    Some(text)=>{
+     if shown.as_deref()!=Some(text){show_ours(text);*shown=Some(alloc::string::String::from(text));}
+     return 0
+    }
+    None if shown.is_some()=>{HELP_OURS.store(false,Ordering::Release);*shown=None;}
+    None=>{}
+   }
+  }
   // While ours is shown, the game's own updates wait for our window to close.
   if HELP_OURS.load(Ordering::Acquire){return 0}
   original!(flags,kind,file,id,a,b,x0,x1,x2,x3,x4,x5,x6,x7)
+ }
+ fn show_ours(text:&str){
+  unsafe{let t=&mut *core::ptr::addr_of_mut!(HELP_TEXT);t.clear();t.extend_from_slice(text.as_bytes());t.push(0);}
+  HELP_OURS.store(true,Ordering::Release);call_help([4,0,MSG_FILE,HELP_ID,0,0,0,0,0,0,0,0,0,0]);
  }
  static HELP_CALLING:AtomicBool=AtomicBool::new(false);
  fn call_help(a:[u32;HELP_WORDS]){
@@ -207,14 +226,11 @@ mod native{
  /// Game thread, once a frame: show our message or give the bar back.
  pub fn update_help(){
   if !help_available(){return}
-  let want=unsafe{(*core::ptr::addr_of!(HELP_WANT)).clone()};
+  let want=unsafe{(*core::ptr::addr_of!(HELP_WANT)).clone()}.or_else(||crate::smithy_menu::help().map(alloc::string::String::from));
   let shown=unsafe{&mut *core::ptr::addr_of_mut!(HELP_SHOWN)};
   if want==*shown{return}
   match want.as_deref(){
-   Some(text)=>{
-    unsafe{let t=&mut *core::ptr::addr_of_mut!(HELP_TEXT);t.clear();t.extend_from_slice(text.as_bytes());t.push(0);}
-    HELP_OURS.store(true,Ordering::Release);call_help([4,0,MSG_FILE,HELP_ID,0,0,0,0,0,0,0,0,0,0]);
-   }
+   Some(text)=>show_ours(text),
    None=>{HELP_OURS.store(false,Ordering::Release);call_help(core::array::from_fn(|i|HELP_LAST[i].load(Ordering::Relaxed)));}
   }
   *shown=want;

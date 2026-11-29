@@ -11,6 +11,8 @@ pub fn keyboard_blocks_pad(recomp:bool,keyboard:bool)->bool{recomp&&keyboard}
 // wishlist owns input, the chain below receives no D-pad/stick bits at all, and
 // a direction held when ownership ends stays withheld until it is released.
 pub const NAV_WORD:u32=0x00f0_00f0;
+/// A 0x2000, B 0x4000, X 0x1000, Y 0x8000, L 0x100, R 0x200, ZL 0x400, ZR 0x800.
+pub const BUTTON_WORD:u32=0xff00;
 const NAV_ACTION:u32=0xf0;
 // The game's translator body: stick/D-pad high bits fold into action bits 0xF0.
 pub fn translate(word:u32)->u32{word|((word>>16)&NAV_ACTION)}
@@ -137,4 +139,56 @@ mod tests {
             assert!(!can_attach(0, bad, UNRESOLVED, &[WISHLIST]));
         }
     }
+}
+
+/// Held-direction repeat for the wishlist's cursor (D-pad, left stick or arrow keys),
+/// like the game's menus: one step on press, then after `REPEAT_DELAY` seconds one
+/// step every `REPEAT_EVERY` seconds. Timed in seconds, not frames, so the speed does
+/// not follow the frame rate. Directions are four bits: 1 left, 2 up, 4 right, 8 down.
+pub const REPEAT_DELAY:f32=0.4;pub const REPEAT_EVERY:f32=0.125;
+#[derive(Default,Clone,Copy,Debug,PartialEq)]
+pub struct Repeat{held:u32,seconds:f32,next:f32}
+impl Repeat{
+ pub const fn new()->Self{Self{held:0,seconds:0.,next:REPEAT_DELAY}}
+ pub fn step(&mut self,held:u32,dt:f32)->u32{
+  let held=held&15;let pressed=held&!self.held;
+  if held!=self.held{self.held=held;self.seconds=0.;self.next=REPEAT_DELAY;return pressed}
+  if held==0{return 0}
+  self.seconds+=if dt.is_finite(){dt.clamp(0.,0.1)}else{0.};
+  if self.seconds>=self.next{self.next+=REPEAT_EVERY;return held}
+  0
+ }
+}
+#[cfg(test)]mod repeat_tests{
+ use super::*;
+ #[test]fn press_steps_once_then_repeats_slowly_after_the_delay(){
+  let mut r=Repeat::new();let dt=1./60.;
+  assert_eq!(r.step(2,dt),2);
+  let mut steps=0;for _ in 0..60{if r.step(2,dt)!=0{steps+=1;}}
+  // One second held: the first repeat at 0.4 s, then every 0.125 s (0.4, 0.525, 0.65, 0.775, 0.9).
+  assert_eq!(steps,5);
+  // The same at 120 frames a second.
+  let mut r=Repeat::new();r.step(2,0.);let mut fast=0;for _ in 0..120{if r.step(2,1./120.)!=0{fast+=1;}}assert_eq!(fast,5);
+  assert_eq!(r.step(0,dt),0);assert_eq!(r.step(8,dt),8,"a new direction steps at once");
+ }
+}
+
+/// One button seen on two input paths (bits of `path`, e.g. 1 HID and 2 menu word):
+/// returns the new held set and whether this is a press. Only the rise of the merged
+/// state counts, so a press seen on both paths fires once.
+pub fn merge_paths(held:u32,path:u32,on:bool)->(u32,bool){
+ let now=if on{held|path}else{held&!path};
+ (now,held==0&&now!=0)
+}
+#[cfg(test)]mod merge_tests{
+ use super::*;
+ #[test]fn a_press_seen_on_both_paths_fires_once(){
+  let (h,p)=merge_paths(0,1,true);assert!(p);
+  let (h,p)=merge_paths(h,2,true);assert!(!p,"word path joins the same press");
+  let (h,p)=merge_paths(h,1,false);assert!(!p);
+  let (h,p)=merge_paths(h,2,false);assert!(!p);assert_eq!(h,0);
+  // HID cleared by another mod: the word path alone still presses.
+  let (h,p)=merge_paths(h,1,false);assert!(!p);
+  let (_,p)=merge_paths(h,2,true);assert!(p);
+ }
 }

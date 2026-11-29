@@ -328,7 +328,7 @@ mod runtime{
   let size=sys::igImFileGetSize(file);
   if size>128*1024{sys::igImFileClose(file);return}
   let mut bytes=alloc::vec![0u8;size as usize];let n=sys::igImFileRead(bytes.as_mut_ptr().cast(),1,size,file);sys::igImFileClose(file);
-  if n==size{if let Ok(text)=core::str::from_utf8(&bytes){KEYBOARD=parse_keyboard_prompts(text);KEYS=Some(parse_keys(text));let next=parse(text);if (&*core::ptr::addr_of!(PROMPTS)).as_ref()!=Some(&next){crate::diagnostics::event(12,"controller prompt bindings refreshed",[0,0,0,0]);PROMPTS=Some(next);}}}
+  if n==size{if let Ok(text)=core::str::from_utf8(&bytes){KEYBOARD=parse_keyboard_prompts(text);KEYS=Some(parse_keys(text));let next=parse(text);if (&*core::ptr::addr_of!(PROMPTS)).as_ref()!=Some(&next){crate::diagnostics::event(crate::diagnostics::PROMPT_BINDINGS,"controller prompt bindings refreshed",[0,0,0,0]);PROMPTS=Some(next);}}}
  }}
  pub fn get(index:usize)->Prompt{unsafe{(&*core::ptr::addr_of!(PROMPTS)).as_ref().map(|p|p[index].clone()).unwrap_or(Prompt::Original)}}
 }

@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "inputs_sha256": "9e6726c46b1e15989e8aa530a5e154499da0d254261fecbb6b4187b182acbc16",
+  "inputs_sha256": "3fd35d20c9599bef56b8777b8ab19398767d2befe05dbac20e4ba580b324bdc8",
   "codes": [
     "en",
     "zh-Hans",
@@ -46,12 +46,12 @@
       "crc32": 2462736851
     },
     "names.ko.bin": {
-      "bytes": 435494,
-      "crc32": 27822378
+      "bytes": 435490,
+      "crc32": 3262486861
     },
     "text.ko.bin": {
       "bytes": 1026294,
-      "crc32": 2389661310
+      "crc32": 3936758753
     },
     "names.de.bin": {
       "bytes": 383006,

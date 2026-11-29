@@ -11,6 +11,9 @@ fn enqueue(value:u32){if value==0{return}for p in &PENDING{let old=p.load(Orderi
 pub fn clear(){for p in &PENDING{p.store(0,Ordering::Release)}}
 #[forge::hook(offset=0x6fb224)]
 fn hunter_produce(owner:u32)->u32{
+ // A level-up row of the Wishlist smithy list: levelled up, not made anew.
+ #[cfg(not(test))]
+ if valid(owner)&&crate::smithy_menu::level_up_commit(owner){return 0}
  let candidate=if valid(owner){let kind=unsafe{half(owner+0x5c)} as u8;let row=unsafe{byte(owner+0x44)} as u32;if matches!(kind,1..=5|7..=21)&&row<8{Some((kind,unsafe{half(owner+0x28d6+row*48)}))}else{None}}else{None};
  let result=original!(owner);
  if let Some((kind,id))=candidate{if id>0&&unsafe{half(owner+0x66)}!=u16::MAX{enqueue(key(kind,id,0));}}
@@ -47,8 +50,18 @@ pub fn update(profile:usize){
  let (mut next,expected)=STATE.with(|s|(s.list.clone(),s.profile));if expected!=Some(profile){return}
  let mut changed=false;for value in values{if value>0{changed|=next.remove_completed((value>>24) as u8,value as u16,(value>>16) as u8);}}
  if !changed{return}
- match storage::character(profile).save(&next.encode_character()){
-  Ok(())=>STATE.with(|s|{s.list=next;s.notices.retain_registered(&s.list);s.status=0;}),
-  Err(_)=>{crate::diagnostics::event(8,"auto removal save failed; retry queued",[profile as u32,values.iter().filter(|v|**v!=0).count() as u32,0,0]);for value in values{enqueue(value)}STATE.with(|s|s.status=3);}
+ // Shown at once, written only when the game saves: quitting without saving
+ // brings the game back to before the forge, and the wish back from the file.
+ crate::save_watch::forget();
+ STATE.with(|s|{let removed=s.list.removed_in(&next);s.unsaved.extend(removed);s.list=next;s.notices.retain_registered(&s.list);s.status=0;});
+ forge::log::prelude::info!("[wishlist] completed wish hidden; removed from the file when the game saves");
+}
+/// After a game save: write the list without the completed wishes.
+pub fn confirm(profile:usize){
+ if STATE.with(|s|s.unsaved.is_empty()){return}
+ let list=STATE.with(|s|s.list.clone());
+ match storage::character(profile).save(&list.encode_character()){
+  Ok(())=>{STATE.with(|s|s.unsaved.clear());forge::log::prelude::info!("[wishlist] game saved: completed wishes removed from the file");}
+  Err(_)=>crate::diagnostics::event(8,"auto removal save failed after game save",[profile as u32,0,0,0]),
  }
 }

@@ -15,10 +15,10 @@ impl Queue{
   if let Some(n)=self.entries.iter_mut().find(|n|n.recipe==recipe){if n.progress.is_some(){n.progress=None;n.seconds=NOTICE_DURATION;}return}
   self.entries.push(Notice{recipe,seconds:NOTICE_DURATION,progress:None});
  }
- /// A material increased but is still short (a full count uses the gathered notice).
- /// One notice per recipe: a newer count refreshes it; a gathered notice is kept.
+ /// A short material increased, possibly to its full count while others are still
+ /// short (a ready recipe uses the gathered notice instead). One notice per recipe:
+ /// a newer count refreshes it; a gathered notice is kept.
  pub fn push_progress(&mut self,recipe:Recipe,progress:Progress){
-  if progress.have>=progress.need{return}
   if let Some(n)=self.entries.iter_mut().find(|n|n.recipe==recipe){if n.progress.is_some(){n.progress=Some(progress);n.seconds=NOTICE_DURATION;}return}
   self.entries.push(Notice{recipe,seconds:NOTICE_DURATION,progress:Some(progress)});
  }
