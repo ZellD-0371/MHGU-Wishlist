@@ -23,10 +23,10 @@ impl Recipe{
 #[derive(Clone,Copy,Default)]
 pub struct Entry{pub recipe:Recipe,pub ready:Option<bool>}
 #[derive(Clone)]
-pub struct List{pub quest_icons:bool,pub quest_field:bool,pub diagnostics:bool,pub registration:[u8;CAPACITY],pub slots:[Option<Entry>;CAPACITY],pub language:usize,pub costs:[u32;CAPACITY],pub open_sound:u32,pub layout:usize,pub ui_scale:u16,pub pad_bindings:[u32;crate::binding_model::COUNT],pub key_bindings:[u32;crate::binding_model::COUNT]}
-impl Default for List{fn default()->Self{Self{quest_icons:true,quest_field:false,diagnostics:false,registration:[0;CAPACITY],slots:[None;CAPACITY],language:0,costs:[0;CAPACITY],open_sound:1,layout:0,ui_scale:100,pad_bindings:crate::binding_model::DEFAULT_PAD,key_bindings:crate::binding_model::DEFAULT_KEYS}}}
+pub struct List{pub quest_icons:bool,pub quest_field:bool,pub smithy_button:bool,pub diagnostics:bool,pub registration:[u8;CAPACITY],pub slots:[Option<Entry>;CAPACITY],pub language:usize,pub costs:[u32;CAPACITY],pub open_sound:u32,pub layout:usize,pub ui_scale:u16,pub pad_bindings:[u32;crate::binding_model::COUNT],pub key_bindings:[u32;crate::binding_model::COUNT]}
+impl Default for List{fn default()->Self{Self{quest_icons:true,quest_field:false,smithy_button:true,diagnostics:false,registration:[0;CAPACITY],slots:[None;CAPACITY],language:0,costs:[0;CAPACITY],open_sound:1,layout:0,ui_scale:100,pad_bindings:crate::binding_model::DEFAULT_PAD,key_bindings:crate::binding_model::DEFAULT_KEYS}}}
 impl List{
- pub fn copy_preferences(&mut self,settings:&Self){self.quest_icons=settings.quest_icons;self.quest_field=settings.quest_field;self.diagnostics=settings.diagnostics;self.open_sound=settings.open_sound;self.pad_bindings=settings.pad_bindings;self.key_bindings=settings.key_bindings;self.language=settings.language;self.layout=settings.layout;self.ui_scale=settings.ui_scale;}
+ pub fn copy_preferences(&mut self,settings:&Self){self.quest_icons=settings.quest_icons;self.quest_field=settings.quest_field;self.smithy_button=settings.smithy_button;self.diagnostics=settings.diagnostics;self.open_sound=settings.open_sound;self.pad_bindings=settings.pad_bindings;self.key_bindings=settings.key_bindings;self.language=settings.language;self.layout=settings.layout;self.ui_scale=settings.ui_scale;}
  pub fn reset_preferences(&mut self){self.copy_preferences(&Self::default());}
  pub fn insert(&mut self,slot:usize,recipe:Recipe)->Result<(),&'static str>{
   if slot>=CAPACITY||!recipe.valid(){return Err("invalid")}
@@ -99,7 +99,7 @@ impl List{
   self.slots.iter().enumerate().filter_map(|(slot,entry)|entry.filter(|e|e.recipe.materials.iter().any(|m|m.id==id&&m.count>0)).map(|_|slot)).collect()
  }
  pub fn encode(&self)->String{
-  let mut s=format!("version=1\ninitialized=1\nlanguage={}\nopen_sound={}\nlayout={}\nui_scale={}\ndiagnostics={}\nquest_icons={}\nquest_field={}\n",self.language,self.open_sound,self.layout,self.ui_scale,u8::from(self.diagnostics),u8::from(self.quest_icons),u8::from(self.quest_field));
+  let mut s=format!("version=1\ninitialized=1\nlanguage={}\nopen_sound={}\nlayout={}\nui_scale={}\ndiagnostics={}\nquest_icons={}\nquest_field={}\nsmithy_button={}\n",self.language,self.open_sound,self.layout,self.ui_scale,u8::from(self.diagnostics),u8::from(self.quest_icons),u8::from(self.quest_field),u8::from(self.smithy_button));
   for i in 0..crate::binding_model::COUNT{s.push_str(&format!("pad_binding{}={}\nkey_binding{}={}\n",i,self.pad_bindings[i],i,self.key_bindings[i]));}
   self.append_entries(&mut s);s
  }
@@ -116,6 +116,7 @@ impl List{
    if key=="diagnostics"{list.diagnostics=match value{"0"=>false,"1"=>true,_=>return Err(())};}
    if key=="quest_icons"{list.quest_icons=match value{"0"=>false,"1"=>true,_=>return Err(())};}
    if key=="quest_field"{list.quest_field=match value{"0"=>false,"1"=>true,_=>return Err(())};}
+   if key=="smithy_button"{list.smithy_button=match value{"0"=>false,"1"=>true,_=>return Err(())};}
    if key=="layout"{list.layout=value.parse().map_err(|_|())?;if list.layout>=3{return Err(())}}
    if key=="ui_scale"{list.ui_scale=value.parse().map_err(|_|())?;if !(50..=100).contains(&list.ui_scale){return Err(())}}
    if key=="open_sound"{list.open_sound=value.parse().map_err(|_|())?;}

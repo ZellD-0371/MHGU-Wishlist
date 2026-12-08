@@ -75,7 +75,7 @@ pub extern "C" fn forge_onUpdate(dt:f32){
  katsmithy::begin_frame();
  katsmithy::install_once();
  sksim::discover_once();
- if smithy_menu::update(base){STATE.with(|s|s.events|=controller::MENU_OPEN);}
+ if smithy_menu::update(base,STATE.with(|s|s.list.smithy_button)){STATE.with(|s|s.events|=controller::MENU_OPEN);}
  smithy_menu::update_list(base);
  game_menu::update_help();
  game_menu::hide_menu(STATE.with(|s|s.mode!=0));
@@ -99,7 +99,7 @@ pub extern "C" fn forge_onUpdate(dt:f32){
  quest_badges::update_pages(base,|quest|STATE.with(|s|ui::quest_extra_pages(s,quest)));
  purplelib::update();
  if !STATE.with(|s|s.settings_loaded){let mut bytes=[0;storage::MAX_BYTES];match storage::WISHLIST.read(&mut bytes){Ok(text)=>match List::decode(text){Ok(list)=>STATE.with(|s|{s.list.copy_preferences(&list);s.settings_loaded=true;}),Err(())=>diagnostics::event(3,"settings INI parse failed",[0,0,0,0])},Err(e)=>diagnostics::event(3,"settings INI read failed (error enum)",[1,e as u32,0,0])}}
- let logging=STATE.with(|s|s.list.diagnostics);diagnostics::set_enabled(logging);diagnostics::tick(dt);
+ let logging=STATE.with(|s|s.list.diagnostics);diagnostics::set_enabled(logging);diagnostics::tick(dt/60.);
  let (slot,playing)=session::update();
  if logging{let data=STATE.with(|s|[u32::from(s.installed)|(u32::from(s.input_ready)<<1)|(u32::from(s.loaded)<<2)|(u32::from(playing)<<3),slot.map_or(0,|i|i as u32+1),s.cooldown,s.list.slots.iter().flatten().count() as u32]);diagnostics::event(0,"state: flags (hooks/input/save/playing), character slot, cooldown frames, entries",data);let prefs=STATE.with(|s|[s.list.language as u32,s.list.layout as u32,s.list.ui_scale as u32,crate::language::current().map_or(0,|l|l as u32+1)]);diagnostics::event(diagnostics::PREFERENCES,"preferences: language / layout / UI scale / active language+1 (0 unavailable)",prefs);}
  STATE.with(|s|{if playing&&!s.game_ready{if crate::diagnostics::enabled(){info!("[wishlist] character session ready (slot {})",slot.unwrap_or(0)+1);}}
@@ -115,7 +115,7 @@ pub extern "C" fn forge_onUpdate(dt:f32){
  let poll=STATE.with(|s|{
   // Notification time advances only while its panel is actually rendered.
   if s.cooldown>0{s.cooldown-=1;return None}
-  s.timer+=dt.clamp(0.,0.1);if s.timer<0.5{return None}s.timer=0.;Some(s.base)
+  s.timer+=(dt/60.).clamp(0.,0.1);if s.timer<0.5{return None}s.timer=0.;Some(s.base)
  });
  if let Some(base)=poll{let mut stock=[0;4096];let valid=native::inventory(base,&mut stock);STATE.with(|s|{
   let material=if s.mode==2&&s.tab==1{s.material_cache.refresh(&s.list,&s.stock,s.stock_ready,generated::PROVISIONS);s.material_cache.totals().get(s.aggregate.material).map(|m|m.id)}else{None};

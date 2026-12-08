@@ -1120,6 +1120,9 @@ pub fn menu(){
  imgui::begin_disabled(!icons);let label=CString::new(l::QUEST_FIELD[lang]).unwrap();
  if unsafe{forge::sys::imgui::igCheckbox(label.as_ptr(),&mut field)}{let mut list=STATE.with(|s|s.list.clone());list.quest_field=field;apply_preferences(&list);}
  imgui::end_disabled();
+ // The smithy's fifth first-menu button (smithy_menu.rs).
+ let mut smithy=STATE.with(|s|s.list.smithy_button);let label=CString::new(l::SMITHY_BUTTON[lang]).unwrap();
+ if unsafe{forge::sys::imgui::igCheckbox(label.as_ptr(),&mut smithy)}{let mut list=STATE.with(|s|s.list.clone());list.smithy_button=smithy;apply_preferences(&list);}
  crate::bindings::ui();
  // Logging is for troubleshooting: the last option, just above the buttons.
  let mut logging=STATE.with(|s|s.list.diagnostics);let label=CString::new(l::ENABLE_LOGGING[lang]).unwrap();

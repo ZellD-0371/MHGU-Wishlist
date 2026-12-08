@@ -791,3 +791,19 @@ KeyboardPrompts = off"));
  assert_eq!(file.slots.iter().flatten().filter(|e|e.recipe==r(2)).count(),1);
  assert_eq!(file.with_restored(&removed).slots.iter().flatten().count(),file.slots.iter().flatten().count());
 }
+#[test]fn smithy_button_option_is_saved_and_defaults_on(){
+ assert!(List::default().smithy_button);
+ assert!(List::decode("version=1\n").unwrap().smithy_button,"older files keep the button");
+ let mut settings=List::default();settings.smithy_button=false;
+ assert!(!List::decode(&settings.encode()).unwrap().smithy_button);
+ let mut character=List::default();character.copy_preferences(&settings);assert!(!character.smithy_button);
+ character.reset_preferences();assert!(character.smithy_button);
+ assert!(List::decode("version=1\nsmithy_button=2\n").is_err());
+ assert!(crate::locales::SMITHY_BUTTON.iter().all(|s|!s.is_empty()));
+}
+#[test]fn diagnostics_repeat_identical_values_only_after_thirty_seconds(){
+ assert!(crate::diagnostics::due(false,0,1,0));
+ assert!(!crate::diagnostics::due(true,1,1,29_999));assert!(crate::diagnostics::due(true,1,1,30_000));
+ // Forge's dt is 2.0 a frame at 30 fps: one second of frames is 1000 ms.
+ let ms:u32=(0..30).map(|_|((2.0f32/60.).clamp(0.,1.)*1000.) as u32).sum();assert!((990..=1000).contains(&ms));
+}

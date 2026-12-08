@@ -106,8 +106,10 @@ mod native{
  }
  /// Game thread, once a frame. Returns true on the frame our button is chosen
  /// with nothing to show (the caller opens the Wishlist window then).
- pub fn update(base:u32)->bool{
+ /// `enabled`: the smithy button option; off leaves the game's four entries.
+ pub fn update(base:u32,enabled:bool)->bool{
   let Some(w)=window(base) else{if LEVEL.load(Ordering::Relaxed)!=0||ICON_KIND.load(Ordering::Relaxed)!=0{reset(base)}return false};
+  if !enabled&&LEVEL.load(Ordering::Relaxed)==0{remove_button(w);return false}
   if LEVEL.load(Ordering::Relaxed)!=0&&SAVED_WINDOW.load(Ordering::Relaxed)!=w{reset(base)}
   let widget=w+0x1f64;
   let (state,kind)=unsafe{(rb(w+4),rh(w+BLOCK))};
@@ -148,6 +150,21 @@ mod native{
    if !open_list(base,w){unsafe{wb(w+0x4c,0)};return true}
   }
   false
+ }
+ /// Option turned off while the first menu shows our button: back to the
+ /// game's four entries, the cursor kept on them.
+ fn remove_button(w:u32){
+  let widget=w+0x1f64;
+  let ours=unsafe{rb(w+4)}==STATE_TOP&&unsafe{rh(w+BLOCK)}==KIND_TOP&&unsafe{rb(widget+0xe)}==GAME_ENTRIES as u8+1&&unsafe{rh(widget+0x14)}==GAME_ENTRIES+1;
+  if !ours{return}
+  unsafe{
+   wb(widget+0xe,GAME_ENTRIES as u8);wh(widget+0x14,GAME_ENTRIES);wh(widget+0x12,1);wh(widget+0x10,0);
+   if rb(widget+0xd)>=GAME_ENTRIES as u8{wb(widget+0xd,GAME_ENTRIES as u8-1);}
+   let slot=w+0x2d18+u32::from(OUR_INDEX)*8;wr(slot,0);wr(slot+4,0);
+   if rb(w+0x4c)==OUR_INDEX{wb(w+0x4c,0);}
+  }
+  ADDED.store(0,Ordering::Relaxed);
+  info!("[wishlist-smithy] menu button removed (option off)");
  }
  /// One category of our list: the game's first-menu choice and category, the
  /// label (game text and our count) and the wished recipes in it.
